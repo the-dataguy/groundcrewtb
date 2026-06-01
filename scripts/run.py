@@ -17,6 +17,7 @@ from groundcrew import system_prompts as sp, utils
 from groundcrew.code import extract_python_from_file, init_db
 from groundcrew.agent import Agent
 from groundcrew.dataclasses import Config
+from groundcrew.pendo_tracking import pendo_track
 
 opj = os.path.join
 CLASS_NODE_TYPE = ast.ClassDef
@@ -96,6 +97,8 @@ def summarize_file(
     # If it's a Python file also extract classes and functions
     if filepath.endswith('.py'):
 
+        summary_from_cache = filepath in descriptions
+
         # Summarize entire Python file
         if filepath not in descriptions:
             print('Generating summary for', filepath, '...')
@@ -144,8 +147,19 @@ def summarize_file(
                 descriptions[key] = info
                 print('Loading summary for', key)
 
+        methods_count = sum(1 for k in functions_dict if k.endswith(' (method)'))
+        pendo_track("file_summary_generated", {
+            "filepath": filepath[:200],
+            "is_python_file": True,
+            "classes_extracted_count": len(classes_dict),
+            "functions_extracted_count": len(functions_dict) - methods_count,
+            "methods_extracted_count": methods_count,
+            "summary_loaded_from_cache": summary_from_cache,
+        })
+
     # Not a Python file
     else:
+        summary_from_cache = filepath in descriptions
         key = filepath
         if key not in descriptions:
             print('Generating summary for', key, '...')
@@ -160,6 +174,12 @@ def summarize_file(
             }
         else:
             print('Loading summary for', key)
+
+        pendo_track("file_summary_generated", {
+            "filepath": filepath[:200],
+            "is_python_file": False,
+            "summary_loaded_from_cache": summary_from_cache,
+        })
 
 
 @click.command()
@@ -217,6 +237,31 @@ def main(config: str, model: str, prompts_file: str | None):
         descriptions,
         collection
     )
+
+    file_type_counts = {}
+    class_count = 0
+    function_count = 0
+    method_count = 0
+    for key in descriptions:
+        if '::' not in key:
+            ext = os.path.splitext(key)[1] or 'no_ext'
+            file_type_counts[ext] = file_type_counts.get(ext, 0) + 1
+        elif key.endswith(' (class)'):
+            class_count += 1
+        elif key.endswith(' (function)'):
+            function_count += 1
+        elif key.endswith(' (method)'):
+            method_count += 1
+
+    pendo_track("codebase_indexed", {
+        "total_files_processed": len(files),
+        "total_descriptions_count": len(descriptions),
+        "file_types_count": len(file_type_counts),
+        "class_count": class_count,
+        "function_count": function_count,
+        "method_count": method_count,
+        "model_used": model[:100],
+    })
 
     # Load or generate Tools
     tools_filepath = opj(config.cache_dir, 'tools.yaml')

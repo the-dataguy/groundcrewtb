@@ -12,6 +12,7 @@ from chromadb import Collection
 
 from groundcrew import code, system_prompts as sp, code_utils as cu
 from groundcrew.dataclasses import Chunk
+from groundcrew.pendo_tracking import pendo_track
 
 
 def query_codebase(
@@ -139,6 +140,7 @@ class LintFileTool:
 
         linter_output = self.run_ruff(filepath)
 
+        linter_issues_found = bool(linter_output)
         if not linter_output:
             linter_output = 'Linter did not find any issues.'
 
@@ -148,7 +150,17 @@ class LintFileTool:
             '\n### Question ###\n' + user_prompt + '\n'
         )
 
-        return self.llm(prompt)
+        response = self.llm(prompt)
+
+        pendo_track("lint_analysis_completed", {
+            "filepath_requested": filepath_inexact[:200],
+            "filepath_matched": filepath[:200],
+            "linter_issues_found": linter_issues_found,
+            "linter_output_length": len(linter_output),
+            "response_length": len(response),
+        })
+
+        return response
 
     def run_ruff(self, filepath: str) -> str:
         """
@@ -253,7 +265,17 @@ class SingleDocstringTool:
             all_ids, filename, function_name, code, context)
 
         prompt = function_code + '\n### Task ###\n' + self.base_prompt + '\n'
-        return self.llm(prompt)
+        response = self.llm(prompt)
+
+        pendo_track("docstring_generated", {
+            "context_type": context,
+            "filename": filename[:200],
+            "function_name": function_name[:200],
+            "code_provided": code != "none",
+            "response_length": len(response),
+        })
+
+        return response
 
     def _determine_context(
             self, code: str, filename: str, function_name: str) -> str:
@@ -370,7 +392,16 @@ class CodebaseQATool:
         prompt += self.base_prompt + '\n### Question ###\n'
         prompt += f'{user_prompt}\n\n'
 
-        return self.llm(prompt)
+        response = self.llm(prompt)
+
+        pendo_track("codebase_query_executed", {
+            "user_prompt": user_prompt[:500],
+            "chunks_retrieved_count": len(chunks),
+            "include_code": include_code,
+            "response_length": len(response),
+        })
+
+        return response
 
 
 class CyclomaticComplexityTool:
@@ -438,7 +469,16 @@ class CyclomaticComplexityTool:
             '\n### Question ###\n' + user_prompt + '\n'
         )
 
-        return self.llm(prompt)
+        response = self.llm(prompt)
+
+        pendo_track("complexity_analysis_completed", {
+            "filepath_requested": filepath_inexact[:200],
+            "sort_on": sort_on,
+            "files_analyzed_count": len(files),
+            "response_length": len(response),
+        })
+
+        return response
 
     @staticmethod
     def __get_complexity(source_code: str) -> dict[str, dict]:
@@ -548,7 +588,16 @@ class FindUsageTool:
             '\n### Question ###\n' + user_prompt + '\n'
         )
 
-        return self.llm(prompt)
+        response = self.llm(prompt)
+
+        pendo_track("usage_search_completed", {
+            "importable_object": importable_object[:200],
+            "files_with_usage_count": len(usage),
+            "total_usage_count": sum(usage.values()),
+            "response_length": len(response),
+        })
+
+        return response
 
     def get_usage(self, importable_object: str) -> dict[str, int]:
         """Get the usage of an entity from a package/module."""
@@ -626,6 +675,12 @@ class GetFileContentsTool:
             items['metadatas'][0]['text']
         )
 
+        pendo_track("file_contents_retrieved", {
+            "filepath_requested": filepath_inexact[:200],
+            "filepath_matched": filepath[:200],
+            "file_content_length": len(output),
+        })
+
         return output
 
 
@@ -674,4 +729,13 @@ class InstallationAndUseTool:
         prompt += self.base_prompt + '\n### Question ###\n'
         prompt += f'{user_prompt}\n\n'
 
-        return self.llm(prompt)
+        response = self.llm(prompt)
+
+        pendo_track("installation_info_queried", {
+            "user_prompt": user_prompt[:500],
+            "doc_files_found_count": len(doc_files_uids),
+            "results_count": len(results),
+            "response_length": len(response),
+        })
+
+        return response

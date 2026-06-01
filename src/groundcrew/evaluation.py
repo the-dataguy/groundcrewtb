@@ -6,6 +6,8 @@ from typing import Any, Callable
 from dataclasses import dataclass
 import inspect
 
+from groundcrew.pendo_tracking import pendo_track
+
 
 @dataclass(frozen=True)
 class System:
@@ -50,9 +52,13 @@ def parse_suite(eval_dict: dict[str, Any]) -> EvalSuite:
 
 def verify_suite(suite: EvalSuite, system: System, eval_funcs: dict[str, Callable]) -> None:
     """perform checks on an eval suite"""
+    tools_tested = set()
+    eval_func_types = set()
+
     for test in suite.tests:
         uid = f'`{suite.name}`:`{test.name}`'
         assert test.tool in system.tools, f'{uid}: tool from suite not in system'
+        tools_tested.add(test.tool)
 
         # instantiate the tool to check params
         if test.tool == 'Agent':
@@ -68,6 +74,7 @@ def verify_suite(suite: EvalSuite, system: System, eval_funcs: dict[str, Callabl
         assert 'type' in test.eval_func, f'{uid}: eval_func missing type'
         ef_typ = test.eval_func['type']
         assert ef_typ in eval_funcs, f'{uid}: eval_func type `{ef_typ}` not in eval_funcs'
+        eval_func_types.add(ef_typ)
 
         params = dict(test.eval_func)
         del params['type']
@@ -77,3 +84,10 @@ def verify_suite(suite: EvalSuite, system: System, eval_funcs: dict[str, Callabl
         compare_params = set(params.keys()) == set(actual_params.keys())
 
         assert compare_params, f'{uid}: eval_func parameter mismatch'
+
+    pendo_track("evaluation_suite_executed", {
+        "suite_name": suite.name[:200],
+        "test_count": len(suite.tests),
+        "tools_tested": ",".join(sorted(tools_tested))[:500],
+        "eval_func_types": ",".join(sorted(eval_func_types))[:500],
+    })
