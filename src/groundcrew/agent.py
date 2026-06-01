@@ -13,6 +13,7 @@ from chromadb import Collection
 from groundcrew import agent_utils as autils, system_prompts as sp, utils
 from groundcrew.dataclasses import Colors, Config, Tool
 from groundcrew.llm.openaiapi import SystemMessage, UserMessage, AssistantMessage, Message
+from groundcrew.pendo_track import track_agent, generate_conversation_id, generate_message_id, AGENT_ID
 
 
 class Agent:
@@ -48,6 +49,8 @@ class Agent:
         self.messages: list[Message] = []
         self.spinner: Yaspin | None = None
 
+        self.conversation_id = generate_conversation_id()
+
         self.colors = {
             'system': Colors.YELLOW,
             'user': Colors.GREEN,
@@ -80,6 +83,14 @@ class Agent:
             None
         """
 
+        prompt_message_id = generate_message_id()
+        track_agent(
+            event_type="prompt",
+            conversation_id=self.conversation_id,
+            message_id=prompt_message_id,
+            content=user_prompt,
+        )
+
         if not self.config.debug:
             self.spinner = yaspin(text='Thinking...', color='green')
             self.spinner.start()
@@ -94,8 +105,18 @@ class Agent:
         else:
             self.spinner.stop()
 
+        response_content = self.messages[-1].content
+        tools_used = self._collect_tools_used()
+        track_agent(
+            event_type="agent_response",
+            conversation_id=self.conversation_id,
+            message_id=generate_message_id(),
+            content=response_content,
+            tools_used=tools_used,
+        )
+
         # Response with the last message from the agent
-        self.print(self.messages[-1].content, 'agent')
+        self.print(response_content, 'agent')
 
     def run(self):
         """
@@ -178,18 +199,42 @@ class Agent:
             the system's response
         """
 
-        # spinner = yaspin(text='Thinking...', color='green')
-        # spinner.start()
+        prompt_message_id = generate_message_id()
+        track_agent(
+            event_type="prompt",
+            conversation_id=self.conversation_id,
+            message_id=prompt_message_id,
+            content=user_prompt,
+        )
 
         self.dispatch(user_prompt)
         self.messages.extend(self.dispatch_messages)
 
-        # if self.spinner is not None:
-        #     self.spinner.stop()
-
         content = self.messages[-1].content
+        tools_used = self._collect_tools_used()
+        track_agent(
+            event_type="agent_response",
+            conversation_id=self.conversation_id,
+            message_id=generate_message_id(),
+            content=content,
+            tools_used=tools_used,
+        )
+
         self.print(content, 'agent')
         return content
+
+    def _collect_tools_used(self) -> list[str]:
+        """Collect tool names used during the last dispatch cycle."""
+        tools = []
+        for msg in self.dispatch_messages:
+            if isinstance(msg, AssistantMessage):
+                parsed = autils.parse_response(
+                    msg.content,
+                    keywords=['Tool']
+                )
+                if 'Tool' in parsed and parsed['Tool'] in self.tools:
+                    tools.append(parsed['Tool'])
+        return tools
 
     def dispatch(self, user_prompt: str) -> None:
         """
