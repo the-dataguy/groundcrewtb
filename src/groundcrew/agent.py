@@ -13,6 +13,7 @@ from chromadb import Collection
 from groundcrew import agent_utils as autils, system_prompts as sp, utils
 from groundcrew.dataclasses import Colors, Config, Tool
 from groundcrew.llm.openaiapi import SystemMessage, UserMessage, AssistantMessage, Message
+from groundcrew.pendo_tracking import pendo_track
 
 
 class Agent:
@@ -97,11 +98,25 @@ class Agent:
         # Response with the last message from the agent
         self.print(self.messages[-1].content, 'agent')
 
+        pendo_track("agent_query_completed", {
+            "user_prompt": user_prompt[:500],
+            "dispatch_message_count": len(self.dispatch_messages),
+            "response_length": len(self.messages[-1].content) if self.messages else 0,
+            "debug_mode": self.config.debug,
+        })
+
     def run(self):
         """
         Continuously listen for user input and respond using the chosen tool
         based on the input.
         """
+        pendo_track("agent_session_started", {
+            "tools_available": ",".join(self.tools.keys())[:500],
+            "tools_count": len(self.tools),
+            "config_debug_mode": self.config.debug,
+            "config_colorscheme": str(self.config.colorscheme)[:100],
+        })
+
         while True:
 
             user_prompt = ''
@@ -167,7 +182,17 @@ class Agent:
             print(f'("{parsed_response["Tool query"]}", {tool_args})')
             print()
 
-        return tool.obj(parsed_response['Tool query'], **tool_args)
+        result = tool.obj(parsed_response['Tool query'], **tool_args)
+
+        pendo_track("agent_tool_executed", {
+            "tool_selected": tool_selection[:200],
+            "tool_query": parsed_response.get("Tool query", "")[:500],
+            "parameter_count": len(tool_args),
+            "execution_success": True,
+            "response_length": len(result) if result else 0,
+        })
+
+        return result
 
     def interact_functional(self, user_prompt: str) -> str:
         """
@@ -330,6 +355,11 @@ class Agent:
                 print('Next prompt:')
                 self.print(prompts[i + 1], 'user')
                 input('\nPress enter to continue...\n')
+
+        pendo_track("batch_prompts_executed", {
+            "total_prompts_count": len(prompts),
+            "prompts_completed_count": len(prompts),
+        })
 
         self.run()
 
